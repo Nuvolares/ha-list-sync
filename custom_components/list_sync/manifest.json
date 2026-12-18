@@ -1,0 +1,13 @@
+{
+  "domain": "list_sync",
+  "name": "List Sync",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["todo"],
+  "documentation": "https://github.com/Nuvolares/ha-list-sync",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Nuvolares/ha-list-sync/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

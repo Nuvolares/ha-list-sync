@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a group of lists",
+        "description": "Pick the Home Assistant list that holds everything, then the lists to keep in step with it. Two-way lists get every change and send theirs back (Alexa, Google, Microsoft). Read-only lists only send their items in and are never written to (Cookidoo).",
+        "data": {
+          "name": "Name",
+          "main": "Main list",
+          "two_way": "Lists synced both ways",
+          "pull_only": "Lists only read from",
+          "interval": "Check every"
+        },
+        "data_description": {
+          "interval": "Changes are also picked up a few seconds after a list changes; this is the fallback for lists that update quietly."
+        }
+      }
+    },
+    "error": {
+      "main_in_members": "The main list cannot also be one of the synced lists.",
+      "both_modes": "A list can be synced both ways or read only, not both.",
+      "no_members": "Pick at least one list to sync with.",
+      "in_other_group": "That list is already synced in another group."
+    },
+    "abort": {
+      "already_configured": "That list is already the main list of a group."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lists synced with {main}",
+        "description": "Swap a voice assistant here: remove its list and add the new one. The main list and its items stay as they are.",
+        "data": {
+          "two_way": "Lists synced both ways",
+          "pull_only": "Lists only read from",
+          "interval": "Check every"
+        }
+      }
+    },
+    "error": {
+      "main_in_members": "The main list cannot also be one of the synced lists.",
+      "both_modes": "A list can be synced both ways or read only, not both.",
+      "no_members": "Pick at least one list to sync with."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_sync": { "name": "Last sync" }
+    },
+    "button": {
+      "sync_now": { "name": "Sync now" }
+    }
+  }
+}

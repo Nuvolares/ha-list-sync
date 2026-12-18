@@ -1,0 +1,258 @@
+"""
+The sync engine: reads every list of a group, asks reconcile.plan what to do,
+makes the writes through the to-do actions and remembers what it saw.
+
+Each group keeps its links in .storage/list_sync.<entry id>.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.components.todo import TodoListEntityFeature
+from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CALL_TIMEOUT_S,
+    CONF_INTERVAL,
+    CONF_MAIN,
+    CONF_PULL,
+    CONF_TWO_WAY,
+    DEBOUNCE_S,
+    DEFAULT_INTERVAL_S,
+    DOMAIN,
+    SUSPECT_PASSES,
+    signal_updated,
+)
+from .reconcile import BOTH, MAIN, PULL, Item, Op, plan
+
+_LOGGER = logging.getLogger(__name__)
+STORE_VERSION = 1
+
+
+def group_modes(conf: dict[str, Any]) -> dict[str, str]:
+    """Map every list of a group to how it is synced, the main list first."""
+    modes = {conf[CONF_MAIN]: MAIN}
+    for e in conf.get(CONF_TWO_WAY) or []:
+        modes.setdefault(e, BOTH)
+    for e in conf.get(CONF_PULL) or []:
+        modes.setdefault(e, PULL)
+    return modes
+
+
+class ListSync:
+    """Keeps one group of lists in step."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str, conf: dict[str, Any]) -> None:
+        """Set up the engine for one group; nothing runs until async_start."""
+        self.hass = hass
+        self.entry_id = entry_id
+        self.modes = group_modes(conf)
+        self.interval = int(conf.get(CONF_INTERVAL) or DEFAULT_INTERVAL_S)
+        self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
+        self.records: list[dict[str, Any]] = []
+        self.lock = asyncio.Lock()
+        self.suspect_runs: dict[str, int] = {}
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._debounce: CALLBACK_TYPE | None = None
+        self._again = False
+        # Shown by the status sensor.
+        self.last_sync: datetime | None = None
+        self.last_error: str | None = None
+        self.last_writes = 0
+        self.unreadable: list[str] = []
+        self.suspect: list[str] = []
+
+    @property
+    def main(self) -> str:
+        """The main list's entity id."""
+        return next(e for e, m in self.modes.items() if m == MAIN)
+
+    async def async_load(self) -> None:
+        """Read the links saved last time."""
+        data = await self.store.async_load() or {}
+        self.records = data.get("records", [])
+
+    async def async_start(self) -> None:
+        """Sync on every list change and on a timer, and once now."""
+        self._unsubs.append(
+            async_track_state_change_event(self.hass, list(self.modes), self._on_change)
+        )
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._on_timer, timedelta(seconds=self.interval), name=f"{DOMAIN} sync"
+            )
+        )
+        self.schedule(1)
+
+    @callback
+    def async_stop(self) -> None:
+        """Stop listening."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._debounce:
+            self._debounce()
+            self._debounce = None
+
+    @callback
+    def _on_change(self, event: Event) -> None:
+        self.schedule(DEBOUNCE_S)
+
+    @callback
+    def _on_timer(self, _now: datetime) -> None:
+        self.schedule(0)
+
+    @callback
+    def schedule(self, delay: float) -> None:
+        """Run a pass after `delay` seconds; a pending one is moved, not doubled."""
+        if self._debounce:
+            self._debounce()
+
+        @callback
+        def _fire(_now: datetime) -> None:
+            self._debounce = None
+            self.hass.async_create_background_task(self.async_sync(), f"{DOMAIN} sync")
+
+        self._debounce = async_call_later(self.hass, delay, _fire)
+
+    async def async_sync(self) -> None:
+        """One pass; a change during a pass gets a pass of its own after it."""
+        if self.lock.locked():
+            self._again = True
+            return
+        async with self.lock:
+            try:
+                await self._sync_once()
+                self.last_error = None
+            except Exception as err:
+                _LOGGER.exception("List sync failed")
+                self.last_error = str(err) or type(err).__name__
+            self.last_sync = dt_util.utcnow()
+            async_dispatcher_send(self.hass, signal_updated(self.entry_id))
+        if self._again:
+            self._again = False
+            self.schedule(DEBOUNCE_S)
+
+    async def _sync_once(self) -> None:
+        current: dict[str, list[Item]] = {}
+        unreadable = []
+        for entity_id in self.modes:
+            items = await self._read(entity_id)
+            if items is None:
+                unreadable.append(entity_id)
+            else:
+                current[entity_id] = items
+        self.unreadable = unreadable
+        if self.main not in current:
+            return  # nothing to sync into or out of
+
+        trusted = {e for e, n in self.suspect_runs.items() if n >= SUSPECT_PASSES}
+        result = plan(self.modes, current, self.records, time.time(), trusted=trusted)
+        self.suspect = result.suspect
+        for e in list(self.suspect_runs):
+            if e not in result.suspect:
+                del self.suspect_runs[e]
+        for e in result.suspect:
+            self.suspect_runs[e] = self.suspect_runs.get(e, 0) + 1
+            _LOGGER.warning(
+                "%s suddenly lost most of its items; leaving it alone (pass %s of %s)",
+                e,
+                self.suspect_runs[e],
+                SUSPECT_PASSES,
+            )
+
+        self.records = result.records
+        await self.store.async_save({"records": self.records})
+        writes = 0
+        errors = []
+        for op in result.ops:
+            if self.modes.get(op.entity) == PULL:
+                continue  # never written; reconcile does not ask, this is a guard
+            try:
+                await self._write(op)
+                writes += 1
+            except (HomeAssistantError, TimeoutError, ValueError) as err:
+                _LOGGER.warning("Could not %s on %s: %s", op.kind, op.entity, err)
+                errors.append(f"{op.kind} on {op.entity}: {err}")
+                if op.kind == "add":
+                    self._forget_pending(op)
+        self.last_writes = writes
+        if errors:
+            await self.store.async_save({"records": self.records})
+            raise HomeAssistantError("; ".join(errors[:3]))
+
+    def _forget_pending(self, op: Op) -> None:
+        """A failed add is tried again next pass instead of after the retry window."""
+        for r in self.records:
+            if r["id"] == op.record:
+                r.get("pending", {}).pop(op.entity, None)
+
+    async def _read(self, entity_id: str) -> list[Item] | None:
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return None
+        try:
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                resp = await self.hass.services.async_call(
+                    "todo",
+                    "get_items",
+                    {"entity_id": entity_id},
+                    blocking=True,
+                    return_response=True,
+                )
+        except (HomeAssistantError, TimeoutError) as err:
+            _LOGGER.debug("Could not read %s: %s", entity_id, err)
+            return None
+        raw = (resp or {}).get(entity_id, {}).get("items")
+        if raw is None:
+            return None
+        return [Item.from_service(i) for i in raw if i.get("uid")]
+
+    def _supports(self, entity_id: str, feature: TodoListEntityFeature) -> bool:
+        state = self.hass.states.get(entity_id)
+        return bool(state and int(state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)) & feature)
+
+    async def _write(self, op: Op) -> None:
+        data: dict[str, Any] = {"entity_id": op.entity}
+        desc_ok = self._supports(op.entity, TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM)
+        if op.kind == "add":
+            data["item"] = op.summary
+            if op.description and desc_ok:
+                data["description"] = op.description
+            service = "add_item"
+        elif op.kind == "update":
+            data["item"] = op.uid
+            if op.rename and op.summary:
+                data["rename"] = op.summary
+            if op.status:
+                data["status"] = op.status
+            if op.description and desc_ok:
+                data["description"] = op.description
+            if len(data) == 2:
+                return  # nothing this list can take
+            service = "update_item"
+        else:
+            data["item"] = op.uids
+            service = "remove_item"
+        _LOGGER.debug("%s %s", service, data)
+        async with asyncio.timeout(CALL_TIMEOUT_S):
+            await self.hass.services.async_call("todo", service, data, blocking=True)
+
+    async def async_remove_store(self) -> None:
+        """Forget the links (the group was deleted)."""
+        await self.store.async_remove()
