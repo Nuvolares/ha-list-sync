@@ -13,6 +13,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -43,8 +44,15 @@ def _list_name(hass: HomeAssistant, entity_id: str, labels: dict[str, str], mode
     label = labels.get(entity_id, entity_id)
     if sum(1 for e in modes if labels.get(e) == label) == 1:
         return label
+    # The list's own name; the source may not have loaded yet, so fall back to the
+    # registry, then to the entity id ("kitchen_cookidoo_shopping_list" -> "Shopping list").
     state = hass.states.get(entity_id)
-    own = state.name if state else entity_id
+    entry = er.async_get(hass).async_get(entity_id)
+    own = (state.name if state else None) or (entry and (entry.name or entry.original_name)) or ""
+    if not own:
+        obj = entity_id.split(".", 1)[1]
+        key = label.casefold().replace(" ", "_") + "_"
+        own = (obj.split(key, 1)[1] if key in obj else obj).replace("_", " ").capitalize()
     if own.casefold().startswith(label.casefold()):
         own = own[len(label):].strip(" :-") or own
     return f"{label}: {own}"

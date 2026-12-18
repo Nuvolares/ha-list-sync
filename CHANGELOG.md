@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Connected-list sensors get a readable name ("Cookidoo: Shopping list") even when the source list loads after List Sync.
+
 ## 0.2.0
 
 - Logo and icon (light and dark).
