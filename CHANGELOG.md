@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- **Tick off on read-only lists (optional):** pick read-only lists under *Read-only lists that also get ticked off* (Configure). Ticking an item off on the main list, or reopening it, does the same there (every line of it, e.g. one per recipe). Nothing else is written to them.
+
 ## 0.2.1
 
 - Connected-list sensors get a readable name ("Cookidoo: Shopping list") even when the source list loads after List Sync.

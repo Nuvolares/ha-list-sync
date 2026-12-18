@@ -130,6 +130,7 @@ def plan(
     *,
     trusted: set[str] | None = None,
     labels: dict[str, str] | None = None,
+    tick_back: set[str] | None = None,
 ) -> Plan:
     """
     Work out one sync pass.
@@ -143,6 +144,8 @@ def plan(
     """
     trusted = trusted or set()
     labels = labels or {}
+    # read-only lists that still get ticked off (and reopened) when the main list does
+    tick_back = {e for e in (tick_back or set()) if modes.get(e) == PULL}
     records = [_copy(r) for r in records]
     by_uid = {e: {i.uid: i for i in items} for e, items in current.items()}
     order = _priority(modes)
@@ -244,6 +247,11 @@ def plan(
                 status = item.status
                 break
         r["summary"], r["status"] = summary, status
+
+        # Ticked off (or reopened) elsewhere: also on read-only lists that allow it. Only the status.
+        for e in tick_back:
+            if e in present and present[e].status != status:
+                ops.append(Op("update", e, record=r["id"], uid=present[e].uid, status=status))
 
         # The amount comes from the read-only list that has the item (step 5 writes it).
         pull_here = next((e for e in present if modes.get(e) == PULL), None)

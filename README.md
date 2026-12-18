@@ -23,6 +23,13 @@ their items in and are never written to.
 - A list that cannot be read (offline, logged out) is left alone, never taken for an empty list.
 - A list that suddenly loses most of its items is left alone for three passes before it is believed.
 
+## Ticking off on a read-only list
+
+Read-only lists can still get your check-offs: pick them under **Read-only lists that also get
+ticked off**. When you tick an item off on the main list (or reopen it), the same item is ticked off
+(or reopened) there, every line of it if several recipes need it. Nothing else is written to it: no
+new items, names or deletions. Leave the setting empty to keep a list strictly read-only.
+
 ## Recipe notes (Cookidoo)
 
 When a Cookidoo recipe needs an item, its note on the main list says how much of it is for which recipe:

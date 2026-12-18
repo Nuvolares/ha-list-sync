@@ -34,6 +34,7 @@ from .const import (
     CONF_MAIN,
     CONF_PULL,
     CONF_SKIP,
+    CONF_TICK_BACK,
     CONF_TWO_WAY,
     DEBOUNCE_S,
     DEFAULT_SKIP,
@@ -75,6 +76,9 @@ class ListSync:
         self.entry_id = entry_id
         self.modes = group_modes(conf)
         self.interval = int(conf.get(CONF_INTERVAL) or DEFAULT_INTERVAL_S)
+        self.tick_back = set(conf.get(CONF_TICK_BACK) or []) & {e for e, m in self.modes.items() if m == PULL}
+        # read-only lists: the real lines behind each merged item {entity: {merged uid: [(uid, status)]}}
+        self._lines: dict[str, dict[str, list[tuple[str, str]]]] = {}
         self.skip = {norm(s) for s in str(conf.get(CONF_SKIP, DEFAULT_SKIP)).split(",") if s.strip()}
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
         self.records: list[dict[str, Any]] = []
@@ -195,6 +199,10 @@ class ListSync:
                 # one item per name, amounts joined (per recipe where known); skipped names left out
                 details = await self._recipe_details(entity_id, items)
                 current[entity_id] = merge_same_name(items, self.skip, details)
+                lines: dict[str, list[tuple[str, str]]] = {}
+                for i in items:
+                    lines.setdefault(f"name:{norm(i.summary)}", []).append((i.uid, i.status))
+                self._lines[entity_id] = lines
             else:
                 current[entity_id] = items
         self.unreadable = unreadable
@@ -208,7 +216,9 @@ class ListSync:
             return  # nothing to sync into or out of
 
         trusted = {e for e, n in self.suspect_runs.items() if n >= SUSPECT_PASSES}
-        result = plan(self.modes, current, self.records, time.time(), trusted=trusted, labels=self.labels)
+        result = plan(
+            self.modes, current, self.records, time.time(), trusted=trusted, labels=self.labels, tick_back=self.tick_back
+        )
         self.suspect = result.suspect
         for e in list(self.suspect_runs):
             if e not in result.suspect:
@@ -227,10 +237,11 @@ class ListSync:
         writes = 0
         errors = []
         for op in result.ops:
-            if self.modes.get(op.entity) == PULL:
-                continue  # never written; reconcile does not ask, this is a guard
+            pull = self.modes.get(op.entity) == PULL
+            if pull and not (op.entity in self.tick_back and op.kind == "update" and op.status and not op.rename):
+                continue  # read-only lists are never written, except ticking off where allowed
             try:
-                await self._write(op)
+                await (self._tick_lines(op) if pull else self._write(op))
                 writes += 1
             except (HomeAssistantError, TimeoutError, ValueError) as err:
                 _LOGGER.warning("Could not %s on %s: %s", op.kind, op.entity, err)
@@ -241,6 +252,15 @@ class ListSync:
         if errors:
             await self.store.async_save({"records": self.records})
             raise HomeAssistantError("; ".join(errors[:3]))
+
+    async def _tick_lines(self, op: Op) -> None:
+        """Tick off (or reopen) every line of a merged item on a read-only list. Status only."""
+        for uid, status in self._lines.get(op.entity, {}).get(op.uid or "", []):
+            if status != op.status:
+                async with asyncio.timeout(CALL_TIMEOUT_S):
+                    await self.hass.services.async_call(
+                        "todo", "update_item", {"entity_id": op.entity, "item": uid, "status": op.status}, blocking=True
+                    )
 
     def _forget_pending(self, op: Op) -> None:
         """A failed add is tried again next pass instead of after the retry window."""

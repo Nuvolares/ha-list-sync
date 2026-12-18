@@ -6,13 +6,14 @@ from homeassistant.const import Platform
 
 DOMAIN = "list_sync"
 NAME = "List Sync"
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 CONF_MAIN = "main"
 CONF_TWO_WAY = "two_way"
 CONF_PULL = "pull_only"
 CONF_INTERVAL = "interval"
 CONF_SKIP = "skip"
+CONF_TICK_BACK = "tick_back"
 
 DEFAULT_SKIP = "water"
 

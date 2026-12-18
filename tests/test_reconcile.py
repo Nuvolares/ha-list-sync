@@ -238,3 +238,35 @@ def test_old_bare_amount_is_upgraded_to_recipe_note():
     cur[C] = merge_same_name([Item("c1", "Flour", description="500 g")], details={"flour": "500 g for Bread"})
     apply(cur, run(cur, p.records, 2000, labels=LABELS))
     assert next(i for i in cur[M]).description == "500 g for Bread"
+
+
+def test_tick_off_reaches_a_tick_back_list_only():
+    cur = {M: [], A: [], C: [Item("name:flour", "Flour")]}
+    p = apply(cur, run(cur))
+    p = apply(cur, run(cur, p.records, 1001))
+    cur[M] = [Item(i.uid, i.summary, COMPLETED, i.description) for i in cur[M]]
+    # strictly read-only: Cookidoo is not touched
+    plain = run(cur, p.records, 2000)
+    assert all(o.entity != C for o in plain.ops)
+    # with tick-back: only the status goes to Cookidoo
+    p2 = plan(MODES, cur, p.records, 2000, tick_back={C})
+    tick = [o for o in p2.ops if o.entity == C]
+    assert [(o.kind, o.uid, o.status, o.rename) for o in tick] == [("update", "name:flour", COMPLETED, False)]
+    # once Cookidoo shows it ticked, nothing more is written
+    cur[C] = [Item("name:flour", "Flour", COMPLETED)]
+    apply(cur, p2)
+    assert [o for o in plan(MODES, cur, p2.records, 3000, tick_back={C}).ops if o.entity == C] == []
+
+
+def test_reopen_reaches_a_tick_back_list():
+    cur = {M: [], A: [], C: [Item("name:flour", "Flour")]}
+    p = apply(cur, plan(MODES, cur, [], 1000, tick_back={C}))
+    p = apply(cur, plan(MODES, cur, p.records, 1001, tick_back={C}))
+    cur[M] = [Item(i.uid, i.summary, COMPLETED, i.description) for i in cur[M]]
+    p = plan(MODES, cur, p.records, 2000, tick_back={C})
+    apply(cur, p)
+    cur[C] = [Item("name:flour", "Flour", COMPLETED)]
+    p = plan(MODES, cur, p.records, 2001, tick_back={C})
+    cur[M] = [Item(i.uid, i.summary, NEEDS_ACTION, i.description) for i in cur[M]]
+    p = plan(MODES, cur, p.records, 3000, tick_back={C})
+    assert [(o.entity, o.status) for o in p.ops if o.entity == C] == [(C, NEEDS_ACTION)]

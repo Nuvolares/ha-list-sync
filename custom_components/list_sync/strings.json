@@ -10,11 +10,13 @@
           "two_way": "Lists synced both ways",
           "pull_only": "Lists only read from",
           "interval": "Check every",
-          "skip": "Leave out of read-only lists"
+          "skip": "Leave out of read-only lists",
+          "tick_back": "Read-only lists that also get ticked off"
         },
         "data_description": {
           "interval": "Changes are also picked up a few seconds after a list changes; this is the fallback for lists that update quietly.",
-          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients."
+          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients.",
+          "tick_back": "When an item is ticked off (or reopened) on the main list, tick it off here too. Nothing else is written to these lists. Pick them under 'Lists only read from' as well."
         }
       }
     },
@@ -22,7 +24,8 @@
       "main_in_members": "The main list cannot also be one of the synced lists.",
       "both_modes": "A list can be synced both ways or read only, not both.",
       "no_members": "Pick at least one list to sync with.",
-      "in_other_group": "That list is already synced in another group."
+      "in_other_group": "That list is already synced in another group.",
+      "tick_not_read_only": "Lists that get ticked off must also be picked as lists only read from."
     },
     "abort": {
       "already_configured": "That list is already the main list of a group."
@@ -37,17 +40,20 @@
           "two_way": "Lists synced both ways",
           "pull_only": "Lists only read from",
           "interval": "Check every",
-          "skip": "Leave out of read-only lists"
+          "skip": "Leave out of read-only lists",
+          "tick_back": "Read-only lists that also get ticked off"
         },
         "data_description": {
-          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients."
+          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients.",
+          "tick_back": "When an item is ticked off (or reopened) on the main list, tick it off here too. Nothing else is written to these lists. Pick them under 'Lists only read from' as well."
         }
       }
     },
     "error": {
       "main_in_members": "The main list cannot also be one of the synced lists.",
       "both_modes": "A list can be synced both ways or read only, not both.",
-      "no_members": "Pick at least one list to sync with."
+      "no_members": "Pick at least one list to sync with.",
+      "tick_not_read_only": "Lists that get ticked off must also be picked as lists only read from."
     }
   },
   "entity": {

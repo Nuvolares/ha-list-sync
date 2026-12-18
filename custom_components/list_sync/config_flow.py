@@ -20,6 +20,7 @@ from .const import (
     CONF_MAIN,
     CONF_PULL,
     CONF_SKIP,
+    CONF_TICK_BACK,
     CONF_TWO_WAY,
     DEFAULT_INTERVAL_S,
     DEFAULT_SKIP,
@@ -40,8 +41,10 @@ SECONDS = selector.NumberSelector(
 )
 
 
-def _check(main: str, two_way: list[str], pull: list[str]) -> str | None:
+def _check(main: str, two_way: list[str], pull: list[str], tick: list[str] | None = None) -> str | None:
     """Return an error key, or None when the lists make a valid group."""
+    if set(tick or []) - set(pull):
+        return "tick_not_read_only"
     if main in two_way or main in pull:
         return "main_in_members"
     if set(two_way) & set(pull):
@@ -55,6 +58,7 @@ def _lists_schema(defaults: dict[str, Any]) -> dict[Any, Any]:
     return {
         vol.Optional(CONF_TWO_WAY, default=defaults.get(CONF_TWO_WAY, [])): LISTS,
         vol.Optional(CONF_PULL, default=defaults.get(CONF_PULL, [])): LISTS,
+        vol.Optional(CONF_TICK_BACK, default=defaults.get(CONF_TICK_BACK, [])): LISTS,
         vol.Optional(CONF_SKIP, default=defaults.get(CONF_SKIP, DEFAULT_SKIP)): str,
         vol.Optional(
             CONF_INTERVAL, default=defaults.get(CONF_INTERVAL, DEFAULT_INTERVAL_S)
@@ -79,7 +83,7 @@ class ListSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 for entry in self._async_current_entries()
                 for e in [entry.data[CONF_MAIN], *(entry.options or entry.data).get(CONF_TWO_WAY, [])]
             }
-            err = _check(main, user_input.get(CONF_TWO_WAY, []), user_input.get(CONF_PULL, []))
+            err = _check(main, user_input.get(CONF_TWO_WAY, []), user_input.get(CONF_PULL, []), user_input.get(CONF_TICK_BACK))
             if err:
                 errors["base"] = err
             elif main in taken or set(user_input.get(CONF_TWO_WAY, [])) & taken:
@@ -118,7 +122,8 @@ class ListSyncOptionsFlow(OptionsFlow):
         current = {**self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
             err = _check(
-                current[CONF_MAIN], user_input.get(CONF_TWO_WAY, []), user_input.get(CONF_PULL, [])
+                current[CONF_MAIN], user_input.get(CONF_TWO_WAY, []), user_input.get(CONF_PULL, []),
+                user_input.get(CONF_TICK_BACK),
             )
             if err:
                 errors["base"] = err
