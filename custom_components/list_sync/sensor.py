@@ -134,7 +134,7 @@ class ConnectedListSensor(_Updating):
             "what_happens": {
                 MAIN: "Holds every item. Shown in Home Assistant and Family Calendar.",
                 BOTH: "Gets every change from the main list and sends its own changes back.",
-                PULL: "Its items are copied in. Items ticked off on the main list are ticked off here too; nothing else is written to it."
+                PULL: "Its items are copied in. Items ticked off on the main list are ticked off here too, and a recipe whose items are all ticked off is taken off this list; nothing else is written to it."
                 if self.list_entity in self.engine.tick_back
                 else "Its items are copied in. Nothing is ever written to it.",
             }[self.mode],

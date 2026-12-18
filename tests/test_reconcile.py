@@ -9,6 +9,7 @@ from reconcile import (
     NEEDS_ACTION,
     PULL,
     Item,
+    finished_recipes,
     merge_same_name,
     plan,
 )
@@ -270,3 +271,38 @@ def test_reopen_reaches_a_tick_back_list():
     cur[M] = [Item(i.uid, i.summary, NEEDS_ACTION, i.description) for i in cur[M]]
     p = plan(MODES, cur, p.records, 3000, tick_back={C})
     assert [(o.entity, o.status) for o in p.ops if o.entity == C] == [(C, NEEDS_ACTION)]
+
+
+def test_finished_recipes_all_done_skips_water():
+    lines = {
+        "name:onions": [("a", "completed")],
+        "name:water": [("b", "needs_action")],
+        "name:garlic cloves": [("c", "completed"), ("d", "completed")],
+    }
+    assert finished_recipes([("r1", ["Onions", "water", "garlic cloves"])], lines, {"water"}) == ["r1"]
+
+
+def test_finished_recipes_waits_for_shared_open_line():
+    lines = {"name:onions": [("a", "completed")], "name:garlic cloves": [("c", "completed"), ("d", "needs_action")]}
+    recipes = [("r1", ["onions", "garlic cloves"]), ("r2", ["garlic cloves"])]
+    assert finished_recipes(recipes, lines) == []
+
+
+def test_finished_recipes_needs_something_on_the_list():
+    assert finished_recipes([("r1", ["onions"])], {}) == []
+    assert finished_recipes([("r1", ["onions"])], {"name:onions": [("a", "needs_action")]}) == []
+
+
+def test_clearing_done_items_is_not_suspect():
+    modes = {M: MAIN, C: PULL}
+
+    def items(status, prefix):
+        return [Item(uid=f"{prefix}{i}", summary=f"x{i}", status=status) for i in range(6)]
+
+    p1 = plan(modes, {M: [], C: items(NEEDS_ACTION, "name:x")}, [], 0.0)
+    p2 = plan(modes, {M: items(NEEDS_ACTION, "m"), C: items(NEEDS_ACTION, "name:x")}, p1.records, 1.0)
+    p3 = plan(modes, {M: items(COMPLETED, "m"), C: items(COMPLETED, "name:x")}, p2.records, 2.0)
+    gone_open = plan(modes, {M: items(COMPLETED, "m"), C: []}, p2.records, 3.0)
+    gone_done = plan(modes, {M: items(COMPLETED, "m"), C: []}, p3.records, 3.0)
+    assert gone_open.suspect == [C]  # open items vanishing is still suspicious
+    assert gone_done.suspect == []  # done items cleared away is normal

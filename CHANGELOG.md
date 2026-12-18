@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **Finished recipes leave Cookidoo:** on a Cookidoo shopping list that gets ticked off, a recipe whose items are all ticked off is taken off Cookidoo's shopping list (Cookidoo kept them forever), and its ticked-off items leave the main list. Water and other skipped items don't count.
+- The "suddenly emptied" safety check only counts open items, so clearing away ticked-off items no longer pauses a list.
+
 ## 0.3.0
 
 - **Tick off on read-only lists (optional):** pick read-only lists under *Read-only lists that also get ticked off* (Configure). Ticking an item off on the main list, or reopening it, does the same there (every line of it, e.g. one per recipe). Nothing else is written to them.

@@ -117,6 +117,29 @@ def merge_same_name(
     return merged
 
 
+def finished_recipes(
+    recipes: list[tuple[str, list[str]]],
+    lines: dict[str, list[tuple[str, str]]],
+    skip: set[str] | frozenset[str] = frozenset(),
+) -> list[str]:
+    """
+    Recipes on a recipe shopping list (Cookidoo) whose items are all ticked off.
+
+    `recipes` is [(recipe id, [ingredient names])]; `lines` maps each merged
+    uid ("name:<name>") to the real lines [(uid, status)]. A name shared with
+    another recipe counts only when all its lines are done, so a recipe is
+    never cleared while something it shares is still needed. Names in `skip`
+    (water) and names no longer on the list do not count.
+    """
+    done = []
+    for rid, names in recipes:
+        keys = {norm(n) for n in names} - set(skip) - {""}
+        statuses = [st for k in keys for _, st in lines.get(f"name:{k}", [])]
+        if statuses and all(st == COMPLETED for st in statuses):
+            done.append(rid)
+    return done
+
+
 def _priority(modes: dict[str, str]) -> list[str]:
     order = {MAIN: 0, BOTH: 1, PULL: 2}
     return sorted(modes, key=lambda e: (order[modes[e]], list(modes).index(e)))
@@ -156,7 +179,12 @@ def plan(
     suspect: list[str] = []
     for e in current:
         linked = [r for r in records if e in r["uids"]]
-        gone = [r for r in linked if r["uids"][e] not in by_uid[e]]
+        # Only open items count: ticked-off items being cleared away is normal tidying.
+        gone = [
+            r
+            for r in linked
+            if r["uids"][e] not in by_uid[e] and (r["seen"].get(e) or [None, None])[1] != COMPLETED
+        ]
         if (
             e not in trusted
             and len(gone) >= MASS_GONE_MIN

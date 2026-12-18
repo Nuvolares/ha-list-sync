@@ -43,7 +43,7 @@ from .const import (
     SUSPECT_PASSES,
     signal_updated,
 )
-from .reconcile import BOTH, MAIN, PULL, Item, Op, merge_same_name, norm, plan
+from .reconcile import BOTH, MAIN, PULL, Item, Op, finished_recipes, merge_same_name, norm, plan
 
 _LOGGER = logging.getLogger(__name__)
 # Short names people know, for integrations whose own name says more than needed.
@@ -98,6 +98,8 @@ class ListSync:
         self.labels: dict[str, str] = {}
         # Cookidoo: amount per recipe for each ingredient name, refreshed when its list changes
         self._recipes: dict[str, tuple[frozenset[str], float, dict[str, str]]] = {}
+        # Cookidoo: the recipes on its shopping list [(id, [ingredient names])], to clear finished ones
+        self._recipe_lists: dict[str, list[tuple[str, list[str]]]] = {}
 
     @property
     def main(self) -> str:
@@ -236,11 +238,14 @@ class ListSync:
         await self.store.async_save({"records": self.records})
         writes = 0
         errors = []
+        ticked: set[str] = set()  # read-only lists ticked this pass: judged again next pass, with fresh lines
         for op in result.ops:
             pull = self.modes.get(op.entity) == PULL
             if pull and not (op.entity in self.tick_back and op.kind == "update" and op.status and not op.rename):
                 continue  # read-only lists are never written, except ticking off where allowed
             try:
+                if pull:
+                    ticked.add(op.entity)
                 await (self._tick_lines(op) if pull else self._write(op))
                 writes += 1
             except (HomeAssistantError, TimeoutError, ValueError) as err:
@@ -248,6 +253,11 @@ class ListSync:
                 errors.append(f"{op.kind} on {op.entity}: {err}")
                 if op.kind == "add":
                     self._forget_pending(op)
+        try:
+            writes += await self._clear_finished(skip=ticked)
+        except (HomeAssistantError, TimeoutError, ValueError, AttributeError) as err:
+            _LOGGER.warning("Could not clear finished recipes from Cookidoo: %s", err)
+            errors.append(f"clearing finished recipes: {err}")
         self.last_writes = writes
         if errors:
             await self.store.async_save({"records": self.records})
@@ -261,6 +271,39 @@ class ListSync:
                     await self.hass.services.async_call(
                         "todo", "update_item", {"entity_id": op.entity, "item": uid, "status": op.status}, blocking=True
                     )
+
+    async def _clear_finished(self, skip: set[str]) -> int:
+        """
+        Cookidoo keeps a recipe on its shopping list after all of it was bought.
+        On lists that get ticked off from here, a recipe whose items are all done
+        is taken off Cookidoo's shopping list (its done items then leave the main list too).
+        """
+        cleared = 0
+        for entity_id in self.tick_back - skip:
+            done = finished_recipes(self._recipe_lists.get(entity_id, []), self._lines.get(entity_id, {}), self.skip)
+            if not done:
+                continue
+            cfg = self._cookidoo_entry(entity_id)
+            if cfg is None:
+                continue
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                await cfg.runtime_data.cookidoo.remove_ingredient_items_for_recipes(done)
+            _LOGGER.info("Took %s finished recipe(s) off %s", len(done), entity_id)
+            cleared += len(done)
+            self._recipes.pop(entity_id, None)
+            self._recipe_lists.pop(entity_id, None)
+            coord = cfg.runtime_data
+            if hasattr(coord, "async_request_refresh"):
+                self.hass.async_create_task(coord.async_request_refresh())
+        return cleared
+
+    def _cookidoo_entry(self, entity_id: str) -> Any:
+        """The Cookidoo config entry behind a Cookidoo shopping list, or None."""
+        ent = er.async_get(self.hass).async_get(entity_id)
+        if not ent or ent.platform != "cookidoo" or not (ent.unique_id or "").endswith("ingredients"):
+            return None
+        cfg = self.hass.config_entries.async_get_entry(ent.config_entry_id or "")
+        return cfg if cfg is not None and getattr(cfg, "runtime_data", None) is not None else None
 
     def _forget_pending(self, op: Op) -> None:
         """A failed add is tried again next pass instead of after the retry window."""
@@ -312,6 +355,9 @@ class ListSync:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 recipes = await client.get_shopping_list_recipes()
             per_name: dict[str, list[str]] = {}
+            self._recipe_lists[entity_id] = [
+                (str(recipe.id), [ing.name for ing in recipe.ingredients]) for recipe in recipes
+            ]
             for recipe in recipes:
                 url = getattr(recipe, "url", None)
                 link = f"[{recipe.name}]({url})" if url else recipe.name
@@ -321,6 +367,7 @@ class ListSync:
             details = {k: " + ".join(v) for k, v in per_name.items()}
         except Exception as err:  # noqa: BLE001 - recipe names are a nicety, the sync goes on
             _LOGGER.debug("No recipe details from %s: %s", entity_id, err)
+            self._recipe_lists.pop(entity_id, None)  # unsure what is on it: clear nothing
         self._recipes[entity_id] = (uids, time.time(), details)
         return details
 

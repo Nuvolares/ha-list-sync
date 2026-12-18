@@ -21,7 +21,7 @@ their items in and are never written to.
 - An item from a read-only list that you delete in Home Assistant does not come back.
 - Old ticked-off items are not imported.
 - A list that cannot be read (offline, logged out) is left alone, never taken for an empty list.
-- A list that suddenly loses most of its items is left alone for three passes before it is believed.
+- A list that suddenly loses most of its open items is left alone for three passes before it is believed (ticked-off items being cleared away is normal).
 
 ## Ticking off on a read-only list
 
@@ -29,6 +29,11 @@ Read-only lists can still get your check-offs: pick them under **Read-only lists
 ticked off**. When you tick an item off on the main list (or reopen it), the same item is ticked off
 (or reopened) there, every line of it if several recipes need it. Nothing else is written to it: no
 new items, names or deletions. Leave the setting empty to keep a list strictly read-only.
+
+Cookidoo keeps a recipe on its shopping list even after everything for it was bought. On a Cookidoo
+shopping list picked here, a recipe whose items are all ticked off (water and other skipped items
+don't count) is taken off Cookidoo's shopping list, and its ticked-off items leave the main list.
+An item shared with a recipe that is still open keeps both recipes on the list until it is done too.
 
 ## Recipe notes (Cookidoo)
 
