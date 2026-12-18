@@ -17,6 +17,7 @@ from homeassistant.components.todo import TodoListEntityFeature
 from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -24,6 +25,7 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -43,6 +45,14 @@ from .const import (
 from .reconcile import BOTH, MAIN, PULL, Item, Op, merge_same_name, norm, plan
 
 _LOGGER = logging.getLogger(__name__)
+# Short names people know, for integrations whose own name says more than needed.
+SOURCE_NAMES = {
+    "alexa_devices": "Alexa",
+    "local_todo": "Home Assistant",
+    "shopping_list": "Home Assistant",
+    "google_tasks": "Google Tasks",
+    "microsoft_todo": "Microsoft To Do",
+}
 STORE_VERSION = 1
 
 
@@ -79,6 +89,11 @@ class ListSync:
         self.last_writes = 0
         self.unreadable: list[str] = []
         self.suspect: list[str] = []
+        # per list: how many items it showed last pass (None = could not be read)
+        self.counts: dict[str, tuple[int, int] | None] = {}
+        self.labels: dict[str, str] = {}
+        # Cookidoo: amount per recipe for each ingredient name, refreshed when its list changes
+        self._recipes: dict[str, tuple[frozenset[str], float, dict[str, str]]] = {}
 
     @property
     def main(self) -> str:
@@ -89,6 +104,24 @@ class ListSync:
         """Read the links saved last time."""
         data = await self.store.async_load() or {}
         self.records = data.get("records", [])
+
+    async def async_labels(self) -> dict[str, str]:
+        """Name each list's source for people: 'Alexa', 'Cookidoo'."""
+        reg = er.async_get(self.hass)
+        out = {}
+        for entity_id in self.modes:
+            entry = reg.async_get(entity_id)
+            platform = entry.platform if entry else None
+            name = SOURCE_NAMES.get(platform or "")
+            if not name and platform:
+                try:
+                    name = (await async_get_integration(self.hass, platform)).name
+                except Exception:  # noqa: BLE001 - a name is only a nicety
+                    name = None
+            state = self.hass.states.get(entity_id)
+            out[entity_id] = name or (state.name if state else entity_id)
+        self.labels = out
+        return out
 
     async def async_start(self) -> None:
         """Sync on every list change and on a timer, and once now."""
@@ -159,16 +192,23 @@ class ListSync:
             if items is None:
                 unreadable.append(entity_id)
             elif self.modes[entity_id] == PULL:
-                # one item per name, amounts joined; skipped names left out
-                current[entity_id] = merge_same_name(items, self.skip)
+                # one item per name, amounts joined (per recipe where known); skipped names left out
+                details = await self._recipe_details(entity_id, items)
+                current[entity_id] = merge_same_name(items, self.skip, details)
             else:
                 current[entity_id] = items
         self.unreadable = unreadable
+        self.counts = {
+            e: (len(current[e]), sum(1 for i in current[e] if i.status == "needs_action")) if e in current else None
+            for e in self.modes
+        }
+        if not self.labels:
+            await self.async_labels()
         if self.main not in current:
             return  # nothing to sync into or out of
 
         trusted = {e for e, n in self.suspect_runs.items() if n >= SUSPECT_PASSES}
-        result = plan(self.modes, current, self.records, time.time(), trusted=trusted)
+        result = plan(self.modes, current, self.records, time.time(), trusted=trusted, labels=self.labels)
         self.suspect = result.suspect
         for e in list(self.suspect_runs):
             if e not in result.suspect:
@@ -229,6 +269,41 @@ class ListSync:
             return None
         return [Item.from_service(i) for i in raw if i.get("uid")]
 
+    async def _recipe_details(self, entity_id: str, items: list[Item]) -> dict[str, str]:
+        """
+        For a Cookidoo shopping list: '3 for [Pasta](link) + 2 for [Soup](link)' per ingredient name.
+
+        Read through the Cookidoo integration's own login, read only. Fetched again
+        when the list's lines change, or after 30 minutes. Any other list, or any
+        problem: no details, and the plain amounts are used.
+        """
+        reg = er.async_get(self.hass)
+        ent = reg.async_get(entity_id)
+        if not ent or ent.platform != "cookidoo" or not (ent.unique_id or "").endswith("ingredients"):
+            return {}
+        uids = frozenset(i.uid for i in items)
+        cached = self._recipes.get(entity_id)
+        if cached and cached[0] == uids and time.time() - cached[1] < 1800:
+            return cached[2]
+        details: dict[str, str] = {}
+        try:
+            cfg = self.hass.config_entries.async_get_entry(ent.config_entry_id or "")
+            client = cfg.runtime_data.cookidoo  # the integration's logged-in client
+            async with asyncio.timeout(CALL_TIMEOUT_S):
+                recipes = await client.get_shopping_list_recipes()
+            per_name: dict[str, list[str]] = {}
+            for recipe in recipes:
+                url = getattr(recipe, "url", None)
+                link = f"[{recipe.name}]({url})" if url else recipe.name
+                for ing in recipe.ingredients:
+                    amount = (ing.description or "").strip()
+                    per_name.setdefault(norm(ing.name), []).append(f"{amount} for {link}" if amount else f"for {link}")
+            details = {k: " + ".join(v) for k, v in per_name.items()}
+        except Exception as err:  # noqa: BLE001 - recipe names are a nicety, the sync goes on
+            _LOGGER.debug("No recipe details from %s: %s", entity_id, err)
+        self._recipes[entity_id] = (uids, time.time(), details)
+        return details
+
     def _supports(self, entity_id: str, feature: TodoListEntityFeature) -> bool:
         state = self.hass.states.get(entity_id)
         return bool(state and int(state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)) & feature)
@@ -247,8 +322,8 @@ class ListSync:
                 data["rename"] = op.summary
             if op.status:
                 data["status"] = op.status
-            if op.description and desc_ok:
-                data["description"] = op.description
+            if op.description is not None and desc_ok:
+                data["description"] = op.description  # "" clears a note we wrote
             if len(data) == 2:
                 return  # nothing this list can take
             service = "update_item"

@@ -82,7 +82,11 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().rstrip(".")).casefold()
 
 
-def merge_same_name(items: list[Item], skip: set[str] | frozenset[str] = frozenset()) -> list[Item]:
+def merge_same_name(
+    items: list[Item],
+    skip: set[str] | frozenset[str] = frozenset(),
+    details: dict[str, str] | None = None,
+) -> list[Item]:
     """
     Turn a read-only list into one item per name.
 
@@ -90,8 +94,10 @@ def merge_same_name(items: list[Item], skip: set[str] | frozenset[str] = frozens
     there three times. The merged item's uid is its name, so it stays the same
     when another recipe adds the same thing; its amounts are joined with " + ".
     It counts as done only when every line of that name is done. Names in
-    `skip` (compared loosely) are left out, e.g. water.
+    `skip` (compared loosely) are left out, e.g. water. `details` can give a
+    better description per name, e.g. the amount per recipe.
     """
+    details = details or {}
     groups: dict[str, list[Item]] = {}
     for item in items:
         key = norm(item.summary)
@@ -105,7 +111,7 @@ def merge_same_name(items: list[Item], skip: set[str] | frozenset[str] = frozens
                 uid=f"name:{key}",
                 summary=group[0].summary,
                 status=COMPLETED if all(i.status == COMPLETED for i in group) else NEEDS_ACTION,
-                description=" + ".join(amounts) or None,
+                description=details.get(key) or " + ".join(amounts) or None,
             )
         )
     return merged
@@ -123,6 +129,7 @@ def plan(
     now: float,
     *,
     trusted: set[str] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> Plan:
     """
     Work out one sync pass.
@@ -131,8 +138,11 @@ def plan(
     lists that could be read: a list missing from it is left alone this pass,
     so an unavailable list is never taken for an emptied one. `trusted` lists
     may lose many items at once (the mass-gone check already saw it repeat).
+    `labels` names each list for people ("Alexa", "Cookidoo"): items that came
+    from another list say so in their description on the main list.
     """
     trusted = trusted or set()
+    labels = labels or {}
     records = [_copy(r) for r in records]
     by_uid = {e: {i.uid: i for i in items} for e, items in current.items()}
     order = _priority(modes)
@@ -213,6 +223,7 @@ def plan(
         for e in gone:  # a pull list dropped an item it did not bring: just unlink
             del r["uids"][e]
             r["seen"].pop(e, None)
+            r["description"] = None  # its amount and recipe no longer apply
 
         summary, status = r["summary"], r["status"]
         for e in order:
@@ -234,15 +245,13 @@ def plan(
                 break
         r["summary"], r["status"] = summary, status
 
-        # A read-only list that brought the item changed its amount: update the main list.
-        origin = r.get("origin")
-        if modes.get(origin) == PULL and origin in present:
-            desc = present[origin].description
-            if desc != r.get("description"):
-                r["description"] = desc
-                main = next((m for m in present if modes.get(m) == MAIN), None)
-                if main and desc:
-                    ops.append(Op("update", main, record=r["id"], uid=present[main].uid, description=desc))
+        # The amount comes from the read-only list that has the item (step 5 writes it).
+        pull_here = next((e for e in present if modes.get(e) == PULL), None)
+        if pull_here and present[pull_here].description != r.get("description"):
+            main_item = next((i for e, i in present.items() if modes.get(e) == MAIN), None)
+            if main_item is not None and main_item.description == r.get("description"):
+                r["note"] = main_item.description  # it shows what we wrote: ours to replace
+            r["description"] = present[pull_here].description
 
         for e, item in present.items():
             if modes.get(e) in (MAIN, BOTH) and (
@@ -300,19 +309,15 @@ def plan(
                 match["uids"][e] = item.uid
                 match["seen"][e] = [item.summary, item.status]
                 claimed[e].add(item.uid)
-                if modes[e] == PULL and item.description and not match.get("tomb"):
-                    main = next((m for m in writable if modes[m] == MAIN and m in match["uids"]), None)
-                    if main and not match.get("description"):
-                        match["description"] = item.description
-                        ops.append(
-                            Op("update", main, record=match["id"], uid=match["uids"][main], description=item.description)
-                        )
+                if modes[e] == PULL and not match.get("tomb"):
+                    match["description"] = item.description
                 continue
             r = {
                 "id": uuid.uuid4().hex,
                 "summary": item.summary,
                 "status": NEEDS_ACTION,
                 "origin": e,
+                "from": labels.get(e),
                 "description": item.description,
                 "uids": {e: item.uid},
                 "seen": {e: [item.summary, item.status]},
@@ -337,19 +342,42 @@ def plan(
                 r["seen"][e] = [twin.summary, twin.status]
                 claimed[e].add(twin.uid)
                 continue
-            ops.append(
-                Op(
-                    "add",
-                    e,
-                    record=r["id"],
-                    summary=r["summary"],
-                    status=NEEDS_ACTION,
-                    description=r.get("description") if modes[e] == MAIN else None,
-                )
-            )
+            note = _note(r, modes, labels) if modes[e] == MAIN else None  # Alexa etc.: name only
+            ops.append(Op("add", e, record=r["id"], summary=r["summary"], status=NEEDS_ACTION, description=note))
+            if note:
+                r["note"] = note
             r.setdefault("pending", {})[e] = now
 
+    # 5. The note on the main list's item: the recipe and amount from a read-only list.
+    main = next((e for e in modes if modes[e] == MAIN), None)
+    for r in records:
+        if r.get("tomb") or main not in by_uid or main not in r["uids"]:
+            continue
+        item = by_uid[main].get(r["uids"][main])
+        if item is None:
+            continue
+        note = _note(r, modes, labels)
+        if (item.description or None) == note:
+            r["note"] = note
+            continue
+        # Only replace a note we wrote, never your own.
+        if item.description not in (None, r.get("note")):
+            continue
+        if note or item.description:
+            ops.append(Op("update", main, record=r["id"], uid=item.uid, description=note or ""))
+        r["note"] = note
+
     return Plan(ops=ops, records=records, suspect=suspect)
+
+
+def _note(r: dict[str, Any], modes: dict[str, str], labels: dict[str, str]) -> str | None:
+    """
+    The note on the main list's item: what a read-only list says about it,
+    e.g. '1/4 gal for [Soup](link)' or '80 g'. None when no read-only list has it.
+    """
+    if any(modes.get(e) == PULL for e in r["uids"]):
+        return r.get("description") or None
+    return None
 
 
 def _copy(r: dict[str, Any]) -> dict[str, Any]:

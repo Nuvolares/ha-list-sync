@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "list_sync"
 NAME = "List Sync"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 CONF_MAIN = "main"
 CONF_TWO_WAY = "two_way"

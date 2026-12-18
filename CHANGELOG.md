@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Logo and icon (light and dark).
+- Each group's device page lists its connected lists: one sensor per list says what it does in the group (Main list, Synced both ways, Read only), whether it can be read, and how many items it has.
+- Recipe notes: an item that a Cookidoo recipe needs shows the recipe and how much of it is for that recipe, e.g. "1/4 gal for Creamy tomato soup" (the recipe name opens it in Cookidoo). Also when the item was on the list already. Read through the Cookidoo integration's own login, read only.
+- Notes you write on an item yourself are never replaced.
+
 ## 0.1.0
 
 - First release: groups of a main list, two-way lists and read-only lists; Last sync sensor and Sync now button.

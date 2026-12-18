@@ -53,7 +53,54 @@
   "entity": {
     "sensor": {
       "last_sync": {
-        "name": "Last sync"
+        "name": "Last sync",
+        "state_attributes": {
+          "result": {
+            "name": "Result"
+          },
+          "changes_made": {
+            "name": "Changes made"
+          },
+          "items_kept_in_sync": {
+            "name": "Items kept in sync"
+          },
+          "open_items": {
+            "name": "Open items"
+          },
+          "cannot_be_read": {
+            "name": "Lists that cannot be read"
+          },
+          "left_alone_suddenly_emptied": {
+            "name": "Lists left alone (suddenly emptied)"
+          }
+        }
+      },
+      "connected_list": {
+        "state": {
+          "main": "Main list",
+          "two_way": "Synced both ways",
+          "read_only": "Read only"
+        },
+        "state_attributes": {
+          "list": {
+            "name": "List"
+          },
+          "source": {
+            "name": "Source"
+          },
+          "connection": {
+            "name": "Connection"
+          },
+          "items": {
+            "name": "Items"
+          },
+          "open_items": {
+            "name": "Open items"
+          },
+          "what_happens": {
+            "name": "What happens"
+          }
+        }
       }
     },
     "button": {

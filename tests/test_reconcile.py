@@ -17,8 +17,34 @@ M, A, C = "todo.main", "todo.alexa", "todo.cookidoo"
 MODES = {M: MAIN, A: BOTH, C: PULL}
 
 
-def run(current, records=None, now=1000.0, modes=MODES):
-    return plan(modes, current, records or [], now)
+LABELS = {M: "Home Assistant", A: "Alexa", C: "Cookidoo"}
+
+
+def run(current, records=None, now=1000.0, modes=MODES, labels=None):
+    return plan(modes, current, records or [], now, labels=labels)
+
+
+def apply(cur, p):
+    """Make a plan's writes on the fake lists, like the real lists would."""
+    for n, op in enumerate(p.ops):
+        items = cur[op.entity]
+        if op.kind == "add":
+            items.append(Item(f"{op.entity}-{op.record}-{n}", op.summary, op.status, op.description))
+        elif op.kind == "remove":
+            cur[op.entity] = [i for i in items if i.uid not in op.uids]
+        else:
+            cur[op.entity] = [
+                Item(
+                    i.uid,
+                    op.summary if op.rename and op.summary else i.summary,
+                    op.status or i.status,
+                    op.description if op.description is not None else i.description,
+                )
+                if i.uid == op.uid
+                else i
+                for i in items
+            ]
+    return p
 
 
 def settle(current, records, now=1000.0):
@@ -83,7 +109,7 @@ def test_cookidoo_item_flows_in_and_is_never_written():
 
 
 def test_cookidoo_description_goes_to_main_add():
-    p = run({M: [], A: [], C: [Item("c1", "Flour", description="500 g")]})
+    p = run({M: [], A: [], C: [Item("c1", "Flour", description="500 g")]}, labels=LABELS)
     main_add = next(o for o in p.ops if o.entity == M)
     alexa_add = next(o for o in p.ops if o.entity == A)
     assert main_add.description == "500 g"
@@ -163,9 +189,52 @@ def test_merge_same_name_joins_amounts_and_skips():
 
 
 def test_cookidoo_amount_change_updates_main_only():
-    p, cur = settle({M: [], A: [], C: merge_same_name([Item("c1", "Garlic", description="3")])}, [])
+    cur = {M: [], A: [], C: merge_same_name([Item("c1", "Garlic", description="3")])}
+    p = apply(cur, run(cur, labels=LABELS))
+    p = apply(cur, run(cur, p.records, 1001, labels=LABELS))
     cur[C] = merge_same_name([Item("c1", "Garlic", description="3"), Item("c9", "garlic", description="2")])
-    p2 = run(cur, p.records, 2000)
+    p2 = run(cur, p.records, 2000, labels=LABELS)
     assert [(o.entity, o.description) for o in p2.ops] == [(M, "3 + 2")]
-    p3 = run(cur, p2.records, 3000)
-    assert p3.ops == []
+    apply(cur, p2)
+    assert run(cur, p2.records, 3000, labels=LABELS).ops == []
+
+
+def test_recipe_for_item_already_on_the_list():
+    """Milk was on the list already; a recipe then needs some: the note says how much, for which recipe."""
+    cur = {M: [], A: [Item("a1", "Milk")], C: []}
+    p = apply(cur, run(cur, labels=LABELS))
+    p = apply(cur, run(cur, p.records, 1001, labels=LABELS))
+    milk = next(i for i in cur[M] if i.summary == "Milk")
+    assert milk.description is None
+    details = {"milk": "1/4 gal for [Soup](https://x/soup)"}
+    cur[C] = merge_same_name([Item("c1", "milk", description="0.25 gal")], details=details)
+    p = apply(cur, run(cur, p.records, 2000, labels=LABELS))
+    milk = next(i for i in cur[M] if i.summary == "Milk")
+    assert milk.description == "1/4 gal for [Soup](https://x/soup)"
+    assert len([i for i in cur[M] if i.summary.lower() == "milk"]) == 1
+    # recipe removed in Cookidoo: milk stays, the recipe note goes
+    cur[C] = []
+    p = apply(cur, run(cur, p.records, 3000, labels=LABELS))
+    milk = next(i for i in cur[M] if i.summary == "Milk")
+    assert not milk.description
+
+
+def test_own_note_is_never_replaced():
+    cur = {M: [], A: [Item("a1", "Eggs")], C: []}
+    p = apply(cur, run(cur, labels=LABELS))
+    cur[M] = [Item(i.uid, i.summary, i.status, "the brown ones") for i in cur[M]]
+    p2 = run(cur, p.records, 1001, labels=LABELS)
+    assert p2.ops == []
+
+
+def test_old_bare_amount_is_upgraded_to_recipe_note():
+    cur = {M: [], A: [], C: merge_same_name([Item("c1", "Flour", description="500 g")])}
+    p = apply(cur, run(cur, labels=LABELS))
+    p = apply(cur, run(cur, p.records, 1001, labels=LABELS))
+    # what 0.1.0 left behind: the bare amount as the note, and no memory of writing it
+    cur[M] = [Item(i.uid, i.summary, i.status, "500 g") for i in cur[M]]
+    for r in p.records:
+        r.pop("note", None)
+    cur[C] = merge_same_name([Item("c1", "Flour", description="500 g")], details={"flour": "500 g for Bread"})
+    apply(cur, run(cur, p.records, 2000, labels=LABELS))
+    assert next(i for i in cur[M]).description == "500 g for Bread"

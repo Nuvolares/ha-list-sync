@@ -23,6 +23,33 @@ their items in and are never written to.
 - A list that cannot be read (offline, logged out) is left alone, never taken for an empty list.
 - A list that suddenly loses most of its items is left alone for three passes before it is believed.
 
+## Recipe notes (Cookidoo)
+
+When a Cookidoo recipe needs an item, its note on the main list says how much of it is for which recipe:
+
+> **Milk**
+> 1/4 gal for [Creamy tomato soup](https://cookidoo.international/recipes/recipe/…)
+
+Two recipes needing the same item: `3 for Pasta with peppers + 2 for Chicken tikka masala`. The note
+is added to items that were on the list already too, and goes away when the recipe is taken off the
+Cookidoo shopping list (the item stays). A note you write yourself is never replaced.
+
+The recipe names come from the Cookidoo integration's own login and are only read. Without them
+(another read-only list, or Cookidoo not reachable) the note is just the amount.
+
+## Seeing what is connected
+
+Settings → Devices & services → List Sync → a group's device shows one sensor per connected list:
+
+| Sensor | State | Says |
+| --- | --- | --- |
+| Home Assistant | Main list | Holds every item. |
+| Alexa | Synced both ways | Gets every change from the main list and sends its own changes back. |
+| Cookidoo: Shopping list | Read only | Its items are copied in; nothing is ever written to it. |
+
+Each also shows whether the list can be read right now and how many items it has. **Last sync**
+shows when the group last synced, how many changes it made, and any problem.
+
 ## Setup
 
 Settings → Devices & services → Add integration → **List Sync**. Add one group per list:
