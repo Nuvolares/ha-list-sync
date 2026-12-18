@@ -31,14 +31,16 @@ from .const import (
     CONF_INTERVAL,
     CONF_MAIN,
     CONF_PULL,
+    CONF_SKIP,
     CONF_TWO_WAY,
     DEBOUNCE_S,
+    DEFAULT_SKIP,
     DEFAULT_INTERVAL_S,
     DOMAIN,
     SUSPECT_PASSES,
     signal_updated,
 )
-from .reconcile import BOTH, MAIN, PULL, Item, Op, plan
+from .reconcile import BOTH, MAIN, PULL, Item, Op, merge_same_name, norm, plan
 
 _LOGGER = logging.getLogger(__name__)
 STORE_VERSION = 1
@@ -63,6 +65,7 @@ class ListSync:
         self.entry_id = entry_id
         self.modes = group_modes(conf)
         self.interval = int(conf.get(CONF_INTERVAL) or DEFAULT_INTERVAL_S)
+        self.skip = {norm(s) for s in str(conf.get(CONF_SKIP, DEFAULT_SKIP)).split(",") if s.strip()}
         self.store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
         self.records: list[dict[str, Any]] = []
         self.lock = asyncio.Lock()
@@ -155,6 +158,9 @@ class ListSync:
             items = await self._read(entity_id)
             if items is None:
                 unreadable.append(entity_id)
+            elif self.modes[entity_id] == PULL:
+                # one item per name, amounts joined; skipped names left out
+                current[entity_id] = merge_same_name(items, self.skip)
             else:
                 current[entity_id] = items
         self.unreadable = unreadable

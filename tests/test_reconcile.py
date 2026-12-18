@@ -9,6 +9,7 @@ from reconcile import (
     NEEDS_ACTION,
     PULL,
     Item,
+    merge_same_name,
     plan,
 )
 
@@ -145,3 +146,26 @@ def test_failed_write_is_retried():
     p3 = run({M: [Item("m1", "Bread", COMPLETED)], A: [Item("a1", "Bread")], C: []}, p2.records)
     assert [(o.entity, o.status) for o in p3.ops] == [(A, COMPLETED)]
     assert NEEDS_ACTION not in [o.status for o in p3.ops]
+
+
+def test_merge_same_name_joins_amounts_and_skips():
+    items = [
+        Item("1", "garlic cloves", description="3"),
+        Item("2", "Garlic cloves ", description="0.5 - 1 oz"),
+        Item("3", "water", description="150 g"),
+        Item("4", "onions", COMPLETED, "100 g"),
+        Item("5", "onions", NEEDS_ACTION, "150 g"),
+    ]
+    merged = {i.uid: i for i in merge_same_name(items, {"water"})}
+    assert set(merged) == {"name:garlic cloves", "name:onions"}
+    assert merged["name:garlic cloves"].description == "3 + 0.5 - 1 oz"
+    assert merged["name:onions"].status == NEEDS_ACTION
+
+
+def test_cookidoo_amount_change_updates_main_only():
+    p, cur = settle({M: [], A: [], C: merge_same_name([Item("c1", "Garlic", description="3")])}, [])
+    cur[C] = merge_same_name([Item("c1", "Garlic", description="3"), Item("c9", "garlic", description="2")])
+    p2 = run(cur, p.records, 2000)
+    assert [(o.entity, o.description) for o in p2.ops] == [(M, "3 + 2")]
+    p3 = run(cur, p2.records, 3000)
+    assert p3.ops == []

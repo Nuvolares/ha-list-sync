@@ -82,6 +82,35 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().rstrip(".")).casefold()
 
 
+def merge_same_name(items: list[Item], skip: set[str] | frozenset[str] = frozenset()) -> list[Item]:
+    """
+    Turn a read-only list into one item per name.
+
+    Recipe lists (Cookidoo) hold one line per recipe, so "garlic cloves" can be
+    there three times. The merged item's uid is its name, so it stays the same
+    when another recipe adds the same thing; its amounts are joined with " + ".
+    It counts as done only when every line of that name is done. Names in
+    `skip` (compared loosely) are left out, e.g. water.
+    """
+    groups: dict[str, list[Item]] = {}
+    for item in items:
+        key = norm(item.summary)
+        if key and key not in skip:
+            groups.setdefault(key, []).append(item)
+    merged = []
+    for key, group in groups.items():
+        amounts = [i.description for i in group if i.description]
+        merged.append(
+            Item(
+                uid=f"name:{key}",
+                summary=group[0].summary,
+                status=COMPLETED if all(i.status == COMPLETED for i in group) else NEEDS_ACTION,
+                description=" + ".join(amounts) or None,
+            )
+        )
+    return merged
+
+
 def _priority(modes: dict[str, str]) -> list[str]:
     order = {MAIN: 0, BOTH: 1, PULL: 2}
     return sorted(modes, key=lambda e: (order[modes[e]], list(modes).index(e)))
@@ -204,6 +233,16 @@ def plan(
                 status = item.status
                 break
         r["summary"], r["status"] = summary, status
+
+        # A read-only list that brought the item changed its amount: update the main list.
+        origin = r.get("origin")
+        if modes.get(origin) == PULL and origin in present:
+            desc = present[origin].description
+            if desc != r.get("description"):
+                r["description"] = desc
+                main = next((m for m in present if modes.get(m) == MAIN), None)
+                if main and desc:
+                    ops.append(Op("update", main, record=r["id"], uid=present[main].uid, description=desc))
 
         for e, item in present.items():
             if modes.get(e) in (MAIN, BOTH) and (

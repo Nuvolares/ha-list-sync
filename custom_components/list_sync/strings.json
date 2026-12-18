@@ -9,10 +9,12 @@
           "main": "Main list",
           "two_way": "Lists synced both ways",
           "pull_only": "Lists only read from",
-          "interval": "Check every"
+          "interval": "Check every",
+          "skip": "Leave out of read-only lists"
         },
         "data_description": {
-          "interval": "Changes are also picked up a few seconds after a list changes; this is the fallback for lists that update quietly."
+          "interval": "Changes are also picked up a few seconds after a list changes; this is the fallback for lists that update quietly.",
+          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients."
         }
       }
     },
@@ -34,7 +36,11 @@
         "data": {
           "two_way": "Lists synced both ways",
           "pull_only": "Lists only read from",
-          "interval": "Check every"
+          "interval": "Check every",
+          "skip": "Leave out of read-only lists"
+        },
+        "data_description": {
+          "skip": "Names separated by commas, e.g. water, ice. Recipe lists list these as ingredients."
         }
       }
     },
@@ -46,10 +52,14 @@
   },
   "entity": {
     "sensor": {
-      "last_sync": { "name": "Last sync" }
+      "last_sync": {
+        "name": "Last sync"
+      }
     },
     "button": {
-      "sync_now": { "name": "Sync now" }
+      "sync_now": {
+        "name": "Sync now"
+      }
     }
   }
 }

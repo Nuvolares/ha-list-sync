@@ -19,8 +19,10 @@ from .const import (
     CONF_INTERVAL,
     CONF_MAIN,
     CONF_PULL,
+    CONF_SKIP,
     CONF_TWO_WAY,
     DEFAULT_INTERVAL_S,
+    DEFAULT_SKIP,
     DOMAIN,
     MIN_INTERVAL_S,
 )
@@ -53,6 +55,7 @@ def _lists_schema(defaults: dict[str, Any]) -> dict[Any, Any]:
     return {
         vol.Optional(CONF_TWO_WAY, default=defaults.get(CONF_TWO_WAY, [])): LISTS,
         vol.Optional(CONF_PULL, default=defaults.get(CONF_PULL, [])): LISTS,
+        vol.Optional(CONF_SKIP, default=defaults.get(CONF_SKIP, DEFAULT_SKIP)): str,
         vol.Optional(
             CONF_INTERVAL, default=defaults.get(CONF_INTERVAL, DEFAULT_INTERVAL_S)
         ): SECONDS,

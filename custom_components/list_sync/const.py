@@ -12,6 +12,9 @@ CONF_MAIN = "main"
 CONF_TWO_WAY = "two_way"
 CONF_PULL = "pull_only"
 CONF_INTERVAL = "interval"
+CONF_SKIP = "skip"
+
+DEFAULT_SKIP = "water"
 
 DEFAULT_INTERVAL_S = 60
 MIN_INTERVAL_S = 15

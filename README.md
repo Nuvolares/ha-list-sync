@@ -17,6 +17,7 @@ their items in and are never written to.
 | Deleted | yes | yes | when the read-only list drops an item it brought in |
 
 - Items with the same name (case and spacing ignored) are linked instead of added twice.
+- A read-only list's lines with the same name become one item, amounts joined ("garlic cloves — 3 + 0.5 - 1 oz"). Names in **Leave out of read-only lists** (default: water) are skipped.
 - An item from a read-only list that you delete in Home Assistant does not come back.
 - Old ticked-off items are not imported.
 - A list that cannot be read (offline, logged out) is left alone, never taken for an empty list.
