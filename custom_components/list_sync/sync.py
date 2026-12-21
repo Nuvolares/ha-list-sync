@@ -43,7 +43,7 @@ from .const import (
     SUSPECT_PASSES,
     signal_updated,
 )
-from .reconcile import BOTH, MAIN, PULL, Item, Op, finished_recipes, merge_same_name, norm, plan
+from .reconcile import BOTH, MAIN, PULL, Item, Op, finished_recipes, merge_same_name, norm, plan, recipes_removed
 
 _LOGGER = logging.getLogger(__name__)
 # Short names people know, for integrations whose own name says more than needed.
@@ -100,6 +100,8 @@ class ListSync:
         self._recipes: dict[str, tuple[frozenset[str], float, dict[str, str]]] = {}
         # Cookidoo: the recipes on its shopping list [(id, [ingredient names])], to clear finished ones
         self._recipe_lists: dict[str, list[tuple[str, list[str]]]] = {}
+        # Cookidoo: ingredient names whose recipe just left its list (gone on purpose, not an outage)
+        self._explained: dict[str, set[str]] = {}
 
     @property
     def main(self) -> str:
@@ -218,8 +220,16 @@ class ListSync:
             return  # nothing to sync into or out of
 
         trusted = {e for e, n in self.suspect_runs.items() if n >= SUSPECT_PASSES}
+        explained, self._explained = self._explained, {}  # only for the pass that saw the recipe go
         result = plan(
-            self.modes, current, self.records, time.time(), trusted=trusted, labels=self.labels, tick_back=self.tick_back
+            self.modes,
+            current,
+            self.records,
+            time.time(),
+            trusted=trusted,
+            labels=self.labels,
+            tick_back=self.tick_back,
+            explained=explained,
         )
         self.suspect = result.suspect
         for e in list(self.suspect_runs):
@@ -355,9 +365,12 @@ class ListSync:
             async with asyncio.timeout(CALL_TIMEOUT_S):
                 recipes = await client.get_shopping_list_recipes()
             per_name: dict[str, list[str]] = {}
+            before = self._recipe_lists.get(entity_id)
             self._recipe_lists[entity_id] = [
                 (str(recipe.id), [ing.name for ing in recipe.ingredients]) for recipe in recipes
             ]
+            if before is not None:
+                self._explained[entity_id] = recipes_removed(before, self._recipe_lists[entity_id])
             for recipe in recipes:
                 url = getattr(recipe, "url", None)
                 link = f"[{recipe.name}]({url})" if url else recipe.name

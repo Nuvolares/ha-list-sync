@@ -140,6 +140,23 @@ def finished_recipes(
     return done
 
 
+def recipes_removed(
+    before: list[tuple[str, list[str]]],
+    after: list[tuple[str, list[str]]],
+) -> set[str]:
+    """
+    Ingredient names (normalised) that left a recipe list with their recipe.
+
+    `before` and `after` are [(recipe id, [ingredient names])] from two reads.
+    A name still used by a recipe that stayed is not included: only items whose
+    every recipe was taken off count as gone on purpose.
+    """
+    kept_ids = {rid for rid, _ in after}
+    still = {norm(n) for _, names in after for n in names}
+    gone = {norm(n) for rid, names in before if rid not in kept_ids for n in names}
+    return gone - still - {""}
+
+
 def _priority(modes: dict[str, str]) -> list[str]:
     order = {MAIN: 0, BOTH: 1, PULL: 2}
     return sorted(modes, key=lambda e: (order[modes[e]], list(modes).index(e)))
@@ -154,6 +171,7 @@ def plan(
     trusted: set[str] | None = None,
     labels: dict[str, str] | None = None,
     tick_back: set[str] | None = None,
+    explained: dict[str, set[str]] | None = None,
 ) -> Plan:
     """
     Work out one sync pass.
@@ -162,10 +180,14 @@ def plan(
     lists that could be read: a list missing from it is left alone this pass,
     so an unavailable list is never taken for an emptied one. `trusted` lists
     may lose many items at once (the mass-gone check already saw it repeat).
+    `explained` holds, per list, item names known to have left on purpose (a
+    recipe taken off Cookidoo's list took its ingredients with it): those do not
+    count towards the mass-gone check, so they leave the other lists right away.
     `labels` names each list for people ("Alexa", "Cookidoo"): items that came
     from another list say so in their description on the main list.
     """
     trusted = trusted or set()
+    explained = explained or {}
     labels = labels or {}
     # read-only lists that still get ticked off (and reopened) when the main list does
     tick_back = {e for e in (tick_back or set()) if modes.get(e) == PULL}
@@ -183,7 +205,9 @@ def plan(
         gone = [
             r
             for r in linked
-            if r["uids"][e] not in by_uid[e] and (r["seen"].get(e) or [None, None])[1] != COMPLETED
+            if r["uids"][e] not in by_uid[e]
+            and (r["seen"].get(e) or [None, None])[1] != COMPLETED
+            and norm(r["summary"]) not in explained.get(e, ())
         ]
         if (
             e not in trusted

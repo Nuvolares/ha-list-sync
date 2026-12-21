@@ -12,6 +12,7 @@ from reconcile import (
     finished_recipes,
     merge_same_name,
     plan,
+    recipes_removed,
 )
 
 M, A, C = "todo.main", "todo.alexa", "todo.cookidoo"
@@ -306,3 +307,30 @@ def test_clearing_done_items_is_not_suspect():
     gone_done = plan(modes, {M: items(COMPLETED, "m"), C: []}, p3.records, 3.0)
     assert gone_open.suspect == [C]  # open items vanishing is still suspicious
     assert gone_done.suspect == []  # done items cleared away is normal
+
+
+def test_recipes_removed_keeps_names_still_needed():
+    before = [("r1", ["Onion", "Garlic", "Pasta"]), ("r2", ["Onion", "Rice"])]
+    after = [("r2", ["Onion", "Rice"])]
+    assert recipes_removed(before, after) == {"garlic", "pasta"}
+    assert recipes_removed(before, before) == set()
+
+
+def test_recipe_taken_off_cookidoo_leaves_main_list_at_once():
+    """A removed meal empties Cookidoo's list: its ingredients go now, not after the suspect wait."""
+    modes = {M: MAIN, C: PULL}
+    names = ["Onion", "Garlic", "Pasta", "Tomatoes", "Basil"]
+    ck = [Item(f"name:{n.lower()}", n) for n in names]
+    p1 = plan(modes, {M: [], C: ck}, [], 0.0)
+    cur = {M: [], C: ck}
+    apply(cur, p1)
+    p2 = plan(modes, cur, p1.records, 1.0)
+    assert len(cur[M]) == 5
+    # recipe removed in Cookidoo: list empty, but explained
+    gone = plan(modes, {M: cur[M], C: []}, p2.records, 2.0, explained={C: {n.lower() for n in names}})
+    assert gone.suspect == []
+    assert sorted(o.kind for o in gone.ops) == ["remove"] * 5
+    assert all(o.entity == M for o in gone.ops)
+    # the same loss without an explanation is still held back as suspect
+    unexplained = plan(modes, {M: cur[M], C: []}, p2.records, 2.0)
+    assert unexplained.suspect == [C] and unexplained.ops == []

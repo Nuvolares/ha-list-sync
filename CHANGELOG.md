@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Removed meals clear the shopping list right away:** when a recipe is taken off Cookidoo's shopping list (for example by removing the meal in Family Calendar), its ingredients now leave the main list and Alexa on the next pass. Before, the "suddenly emptied" safety check held them back for about three minutes. A list that empties for no known reason is still held back as before.
+
 ## 0.4.0
 
 - **Finished recipes leave Cookidoo:** on a Cookidoo shopping list that gets ticked off, a recipe whose items are all ticked off is taken off Cookidoo's shopping list (Cookidoo kept them forever), and its ticked-off items leave the main list. Water and other skipped items don't count.
